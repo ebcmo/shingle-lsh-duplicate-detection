@@ -1,7 +1,7 @@
 """
 Scalable product duplicate detection with locality-sensitive hashing (LSH) on title shingles.
 
-Code for the paper "Removing Frequent Shingles for Scalable LSH" (Text Mining and Recommender Systems,
+Code for the paper "Scalable Product Duplicate Detection with Filtered Shingles" (Text Mining and Recommender Systems,
 Erasmus University Rotterdam). Each product title is cleaned and represented by its set of character
 3-shingles; shingles that occur in more than a share max_df of the titles are removed before minhashing.
 LSH then selects candidate pairs, which are classified with a sequence of rules and a weighted similarity.
