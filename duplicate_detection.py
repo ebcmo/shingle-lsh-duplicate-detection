@@ -72,6 +72,11 @@ DATA_PATH = Path("data") / "TVs-all-merged.json"
 OUTPUT_DIR = Path("results")
 
 
+# Setting for the failure analysis: one LSH setting in the first bootstrap, with the same-shop rule
+FAILURE_MAX_DF = 0.2
+FAILURE_R = 3
+
+
 # ===== Load data =====
 
 def read_json(path):
@@ -553,6 +558,87 @@ def latex_table_full(mean_with, std_with, mean_without, std_without):
     return "\n".join(lines)
 
 
+# ===== Failure analysis =====
+
+def deciding_rule(score, codes, shops, i, j, threshold, mu, same_shop_rule):
+    """Same decision as predict_duplicates for one pair, but also return which rule decided."""
+    conflict, title_sim, kvp_sim = score
+    if same_shop_rule and shops[i] == shops[j]:
+        return False, "rule 1: same shop"
+    if conflict:
+        return False, "rule 2: feature conflict"
+    a, b = codes[i], codes[j]
+    if isinstance(a, str) and isinstance(b, str):
+        if a.startswith(b) or b.startswith(a):
+            return True, "rule 3: model codes match"
+        return False, "rule 3: model codes differ"
+    sim = title_sim if kvp_sim is None else mu * title_sim + (1 - mu) * kvp_sim
+    if sim >= threshold:
+        return True, "rule 4: similarity above threshold"
+    return False, "rule 4: similarity below threshold"
+
+
+def similar_ids(id1, id2):
+    """True if two modelIDs differ only in notation (case, hyphens, a suffix), e.g. LC-60LE750U and LC60LE750U.
+    Such false positives are most likely the same TV, i.e. noise in the gold standard."""
+    a, b = re.sub(r"[^a-z0-9]", "", str(id1).lower()), re.sub(r"[^a-z0-9]", "", str(id2).lower())
+    return a.startswith(b) or b.startswith(a)
+
+
+def failure_analysis(df, neighbors, vocabulary, max_df=FAILURE_MAX_DF, rows_per_band=FAILURE_R):
+    """Classify the errors on the test set of the first bootstrap, for one LSH setting and with the same-shop rule.
+
+    False positives are labelled by the rule that wrongly accepted them, false negatives by the step that lost them
+    (LSH, or the rule that wrongly rejected them). Returns a table of all errors and a short count per reason.
+    """
+    rng = random.Random(SEED)                                    # same split as the first bootstrap of the experiment
+    train, test = bootstrap_split(len(df), rng)
+    hash_functions = make_hash_functions(N_HASHES)
+    signatures, _ = make_signatures(df, train, vocabulary, hash_functions, max_df)
+    n_bands = N_HASHES // rows_per_band
+    train_candidates = lsh_candidates(signatures.loc[train], n_bands, rows_per_band)
+    test_candidates = lsh_candidates(signatures.loc[test], n_bands, rows_per_band)
+    train_true = true_duplicate_pairs(df["modelID"].loc[train])
+    test_true = true_duplicate_pairs(df["modelID"].loc[test])
+    threshold, mu = best_params(pair_scores(train_candidates, df, neighbors), df, train_true, True)
+
+    scores = pair_scores(test_candidates | test_true, df, neighbors)  # also score missed duplicates, to explain them
+    codes, shops = df["model_code"], df["shop"]
+    rows = []
+    for (i, j), score in scores.items():
+        is_true = (i, j) in test_true
+        if (i, j) not in test_candidates:
+            if is_true:
+                rows.append(("false negative", "not a candidate pair (LSH)", i, j))
+            continue
+        predicted, reason = deciding_rule(score, codes, shops, i, j, threshold, mu, True)
+        if predicted and not is_true:
+            rows.append(("false positive", reason, i, j))
+        elif is_true and not predicted:
+            rows.append(("false negative", reason, i, j))
+
+    errors = pd.DataFrame([{
+        "type": kind, "reason": reason,
+        "modelIDs_differ_only_in_notation": similar_ids(df["modelID"][i], df["modelID"][j]) if kind == "false positive" else None,
+        "shop_1": df["shop"][i], "shop_2": df["shop"][j],
+        "modelID_1": df["modelID"][i], "modelID_2": df["modelID"][j],
+        "model_code_1": codes[i], "model_code_2": codes[j],
+        "title_1": df["title"][i], "title_2": df["title"][j],
+    } for kind, reason, i, j in rows])
+
+    lines = [f"failure analysis: first bootstrap, max_df = {max_df}, r = {rows_per_band}, same-shop rule, "
+             f"tuned threshold = {threshold}, mu = {mu}",
+             f"test duplicates: {len(test_true)}, candidate pairs: {len(test_candidates)}"]
+    if len(errors):
+        for (kind, reason), count in errors.groupby(["type", "reason"]).size().items():
+            lines.append(f"  {kind:15s} {reason:40s} {count}")
+        fp = errors[errors["type"] == "false positive"]
+        if len(fp):
+            lines.append(f"  false positives whose modelIDs differ only in notation: "
+                         f"{int(fp['modelIDs_differ_only_in_notation'].sum())} of {len(fp)}")
+    return errors, lines
+
+
 # ===== Experiment =====
 
 def run_experiments(df, neighbors, vocabulary):
@@ -617,7 +703,7 @@ def run_experiments(df, neighbors, vocabulary):
     return pd.DataFrame(results)
 
 
-def write_outputs(df_results, summary, output_dir, total_time):
+def write_outputs(df_results, summary, failure_lines, output_dir, total_time):
     """Write the figure, the two LaTeX tables, the csv files and the summary."""
     df_results.to_csv(output_dir / "results_per_bootstrap.csv", index=False)
     mean_with, std_with = mean_and_std(df_results, True)
@@ -632,7 +718,8 @@ def write_outputs(df_results, summary, output_dir, total_time):
     (output_dir / "table_fraction.tex").write_text(latex_table_fraction(mean_with, mean_without))
     (output_dir / "table_full.tex").write_text(latex_table_full(mean_with, std_with, mean_without, std_without))
 
-    report = ["===== data =====", *summary, "", f"total run time: {fmt(total_time)} ({N_BOOTSTRAPS} bootstraps)"]
+    report = ["===== data =====", *summary, "", "===== failure analysis =====", *failure_lines, "",
+              f"total run time: {fmt(total_time)} ({N_BOOTSTRAPS} bootstraps)"]
     (output_dir / "summary.txt").write_text("\n".join(report))
 
 
@@ -640,6 +727,8 @@ def main():
     parser = argparse.ArgumentParser(description="Duplicate detection with LSH on filtered title shingles.")
     parser.add_argument("--data", type=Path, default=DATA_PATH, help="path to TVs-all-merged.json")
     parser.add_argument("--output", type=Path, default=OUTPUT_DIR, help="folder for the figure, tables and csv files")
+    parser.add_argument("--failure-only", action="store_true",
+                        help="only run the failure analysis (a few minutes instead of the full experiment)")
     args = parser.parse_args()
 
     start = time.perf_counter()
@@ -650,11 +739,20 @@ def main():
     summary = data_summary(df)
     print("\n".join(summary), "\n", flush=True)
 
+    print(f"Failure analysis (first bootstrap, max_df = {FAILURE_MAX_DF}, r = {FAILURE_R}) ...", flush=True)
+    errors, failure_lines = failure_analysis(df, neighbors, vocabulary)
+    errors.to_csv(args.output / "failure_analysis.csv", index=False)
+    print("\n".join(failure_lines), "\n", flush=True)
+    if args.failure_only:
+        print(f"Done in {fmt(time.perf_counter() - start)}. Errors written to: "
+              f"{(args.output / 'failure_analysis.csv').resolve()}")
+        return
+
     print(f"Running {N_BOOTSTRAPS} bootstraps x {len(MAX_DFS)} filter levels x {len(R_VALUES)} values of r ...",
           flush=True)
     df_results = run_experiments(df, neighbors, vocabulary)
 
-    write_outputs(df_results, summary, args.output, time.perf_counter() - start)
+    write_outputs(df_results, summary, failure_lines, args.output, time.perf_counter() - start)
     print(f"\nDone in {fmt(time.perf_counter() - start)}. Figure, tables and csv files written to: "
           f"{args.output.resolve()}")
 
