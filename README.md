@@ -64,6 +64,7 @@ The `modelID` is only used to build the answer key for tuning and evaluation, ne
 | Evaluation | `true_duplicate_pairs`, `evaluate_lsh`, `evaluate_final`, `bootstrap_split`, `best_params` |
 | Preparation | `prepare_data`, `make_signatures` |
 | Output | `data_summary`, `plot_measures`, `latex_table_fraction`, `latex_table_full` |
+| Failure analysis | `failure_analysis`, `deciding_rule`, `similar_ids` |
 | Experiment | `run_experiments`, `write_outputs`, `main` |
 
 ## How to run
@@ -82,6 +83,11 @@ The `modelID` is only used to build the answer key for tuning and evaluation, ne
    python duplicate_detection.py --data path/to/TVs-all-merged.json --output results
    ```
 
+To only run the failure analysis (a few minutes):
+```
+python duplicate_detection.py --failure-only
+```
+
 A full run (5 bootstraps × 4 filter levels × 6 values of `r`, with and without the same-shop rule) takes
 about 50 minutes on a laptop. The script prints its progress with an estimate of the remaining time.
 All randomness uses a fixed seed, so every run gives the same results.
@@ -97,6 +103,11 @@ threshold and the weight) are collected at the top of `duplicate_detection.py` a
   on the training data. All measures are computed on the test data and averaged over the bootstraps.
 - The LSH step is evaluated by pair quality (PQ), pair completeness (PC) and F1*; the final classification
   by precision, recall and F1. All measures are reported against the fraction of comparisons.
+- Failure analysis: for one setting (first bootstrap, `max_df = 0.2`, `r = 3`, with the same-shop rule), every
+  error on the test set is labelled by the step that caused it: false positives by the rule that wrongly
+  accepted them, false negatives by LSH (never a candidate pair) or by the rule that wrongly rejected them.
+  False positives whose modelIDs only differ in notation (e.g. `LC-60LE750U` and `LC60LE750U`) are flagged, as
+  these are most likely the same TV.
 
 ## Output
 
@@ -108,4 +119,5 @@ threshold and the weight) are collected at the top of `duplicate_detection.py` a
 | `results_per_bootstrap.csv` | every single run (bootstrap × filter level × `r` × same-shop rule) |
 | `results_mean_rule_True.csv` | mean over the bootstraps per setting, with the same-shop rule |
 | `results_mean_rule_False.csv` | the same, without the same-shop rule |
-| `summary.txt` | data statistics reported in the paper and the total run time |
+| `failure_analysis.csv` | every error in the failure analysis, with its reason, titles and modelIDs |
+| `summary.txt` | data statistics reported in the paper, the error counts of the failure analysis and the total run time |
