@@ -1,0 +1,12 @@
+===== data =====
+products: 1624
+products per shop: {'bestbuy.com': 773, 'newegg.com': 668, 'amazon.com': 163, 'thenerds.net': 20}
+distinct modelIDs (unique TVs): 1262
+true duplicate pairs: 399, of which within the same shop: 12
+distinct shingles (k = 3): 3784, average per title: 56.0
+the three most common shingles occur in at least 97% of the titles
+max_df = 0.5: removes 22 shingles, 31% of an average title
+max_df = 0.2: removes 59 shingles, 51% of an average title
+max_df = 0.1: removes 105 shingles, 62% of an average title
+
+total run time: 56m 52s (5 bootstraps)
