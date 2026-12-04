@@ -1,6 +1,6 @@
-# Removing Frequent Shingles for Scalable LSH
+# Scalable Product Duplicate Detection with Filtered Shingles
 
-Code for the paper *Removing Frequent Shingles for Scalable LSH* (Eva Obbens), written for the course
+Code for the paper *Scalable Product Duplicate Detection with Filtered Shingles* (Eva Obbens), written for the course
 Text Mining and Recommender Systems at Erasmus University Rotterdam.
 
 ## What this project does
